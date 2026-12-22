@@ -1,0 +1,323 @@
+name: Build Venya2 APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Generate Android project
+        shell: bash
+        run: |
+          mkdir -p app/src/main/java/com/venya2/app
+          mkdir -p app/src/main/res/values
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Venya2"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+          }
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+          }
+
+          android {
+              namespace = "com.venya2.app"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "com.venya2.app"
+                  minSdk = 23
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "0.1"
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <application
+                  android:allowBackup="true"
+                  android:label="Веня 2"
+                  android:supportsRtl="true"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/venya2/app/MainActivity.java <<'EOF'
+          package com.venya2.app;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.speech.RecognizerIntent;
+          import android.speech.tts.TextToSpeech;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import java.util.ArrayList;
+          import java.util.Locale;
+
+          public class MainActivity extends Activity {
+              private static final int REQUEST_SPEECH = 101;
+              private static final int REQUEST_MIC = 102;
+              private TextView conversation;
+              private EditText messageInput;
+              private TextToSpeech tts;
+              private boolean ttsReady = false;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().setStatusBarColor(Color.rgb(35, 25, 55));
+                  getWindow().setNavigationBarColor(Color.rgb(35, 25, 55));
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(20, 24, 20, 16);
+                  root.setBackgroundColor(Color.rgb(247, 244, 252));
+
+                  TextView title = new TextView(this);
+                  title.setText("ВЕНЯ 2");
+                  title.setTextSize(28);
+                  title.setTextColor(Color.rgb(91, 49, 145));
+                  title.setGravity(Gravity.CENTER);
+                  title.setPadding(0, 8, 0, 4);
+                  root.addView(title, new LinearLayout.LayoutParams(-1, -2));
+
+                  TextView subtitle = new TextView(this);
+                  subtitle.setText("Твой Android-помощник · версия 0.1");
+                  subtitle.setTextSize(14);
+                  subtitle.setTextColor(Color.DKGRAY);
+                  subtitle.setGravity(Gravity.CENTER);
+                  subtitle.setPadding(0, 0, 0, 18);
+                  root.addView(subtitle);
+
+                  ScrollView scroll = new ScrollView(this);
+                  conversation = new TextView(this);
+                  conversation.setTextSize(17);
+                  conversation.setTextColor(Color.rgb(40, 35, 48));
+                  conversation.setPadding(16, 16, 16, 16);
+                  conversation.setBackgroundColor(Color.WHITE);
+                  conversation.setText("Веня: Ну здравствуй, хозяин. Я на связи. Пока работаю в локальном режиме — подключение настоящего ИИ будет следующим этапом.\n\n");
+                  scroll.addView(conversation);
+                  root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  messageInput = new EditText(this);
+                  messageInput.setSingleLine(false);
+                  messageInput.setMinLines(1);
+                  messageInput.setMaxLines(3);
+                  messageInput.setHint("Напиши Венe сообщение...");
+                  root.addView(messageInput, new LinearLayout.LayoutParams(-1, -2));
+
+                  LinearLayout buttons = new LinearLayout(this);
+                  buttons.setOrientation(LinearLayout.HORIZONTAL);
+                  buttons.setGravity(Gravity.CENTER);
+                  Button send = new Button(this);
+                  send.setText("Отправить");
+                  Button voice = new Button(this);
+                  voice.setText("Голос");
+                  buttons.addView(send, new LinearLayout.LayoutParams(0, -2, 1));
+                  buttons.addView(voice, new LinearLayout.LayoutParams(0, -2, 1));
+                  root.addView(buttons);
+
+                  setContentView(root);
+
+                  tts = new TextToSpeech(this, status -> {
+                      if (status == TextToSpeech.SUCCESS) {
+                          int result = tts.setLanguage(new Locale("ru", "RU"));
+                          ttsReady = result != TextToSpeech.LANG_MISSING_DATA
+                                  && result != TextToSpeech.LANG_NOT_SUPPORTED;
+                      }
+                  });
+
+                  send.setOnClickListener(v -> sendMessage());
+                  voice.setOnClickListener(v -> startVoiceInput());
+              }
+
+              private void sendMessage() {
+                  String text = messageInput.getText().toString().trim();
+                  if (text.isEmpty()) return;
+                  append("Ты: " + text);
+                  messageInput.setText("");
+                  String reply = makeLocalReply(text);
+                  append("Веня: " + reply + "\n");
+                  if (ttsReady) tts.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "venya_reply");
+              }
+
+              private String makeLocalReply(String text) {
+                  String lower = text.toLowerCase(new Locale("ru", "RU"));
+                  if (lower.contains("привет") || lower.contains("здравств")) {
+                      return "Здорово, хозяин. Веня на месте. Чем займёмся?";
+                  }
+                  if (lower.contains("как дела")) {
+                      return "Работаю штатно. Мозги пока локальные, зато дисциплина железная.";
+                  }
+                  if (lower.contains("помощ")) {
+                      return "Излагай задачу. Разберём её по шагам, без лишней суеты.";
+                  }
+                  if (lower.contains("кто ты")) {
+                      return "Я Веня 2, твой экспериментальный Android-помощник.";
+                  }
+                  return "Принял. Пока я работаю без подключённого ИИ, поэтому могу отвечать ограниченно. Следующий этап — подключение интеллектуального сервиса.";
+              }
+
+              private void append(String line) {
+                  conversation.append(line + "\n");
+              }
+
+              private void startVoiceInput() {
+                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                          != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_MIC);
+                      return;
+                  }
+                  launchRecognizer();
+              }
+
+              private void launchRecognizer() {
+                  Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                          RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
+                  intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Говори, я слушаю");
+                  try {
+                      startActivityForResult(intent, REQUEST_SPEECH);
+                  } catch (Exception e) {
+                      append("Веня: На телефоне не найдено приложение для распознавания речи. Можно пока писать текстом.\n");
+                  }
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+                  if (requestCode == REQUEST_MIC && grantResults.length > 0
+                          && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                      launchRecognizer();
+                  } else if (requestCode == REQUEST_MIC) {
+                      append("Веня: Для голосового ввода нужно разрешение на микрофон.\n");
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  super.onActivityResult(requestCode, resultCode, data);
+                  if (requestCode == REQUEST_SPEECH && resultCode == RESULT_OK && data != null) {
+                      ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                      if (results != null && !results.isEmpty()) {
+                          messageInput.setText(results.get(0));
+                          sendMessage();
+                      }
+                  }
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (tts != null) {
+                      tts.stop();
+                      tts.shutdown();
+                  }
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+          cat > README.md <<'EOF'
+          # Веня 2
+
+          Android-прототип персонального помощника.
+
+          ## Возможности версии 0.1
+          - текстовый ввод и локальные демонстрационные ответы;
+          - голосовой ввод через системное распознавание речи Android;
+          - озвучивание ответов через Android Text-to-Speech.
+
+          ## Ограничения
+          Эта версия не подключена к облачному ИИ и не выполняет произвольные команды телефона.
+          Для полноценного ИИ потребуется отдельный безопасный серверный посредник и настройка API.
+          Не помещайте секретные API-ключи в APK или открытый репозиторий.
+
+          ## Сборка
+          GitHub Actions собирает Debug APK при каждом push в ветку `main`.
+          Готовый APK доступен в разделе Actions → последний успешный запуск → Artifacts.
+          EOF
+
+      - name: Save generated Android source to repository
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md settings.gradle.kts build.gradle.kts app
+          if ! git diff --cached --quiet; then
+            git commit -m "Add Venya2 Android app source"
+            git push
+          fi
+
+      - name: Build debug APK
+        run: gradle --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Venya2-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
