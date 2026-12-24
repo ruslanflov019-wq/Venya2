@@ -1,1 +1,330 @@
 
+
+name: Build Venya2 APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Create Android project
+        run: |
+          mkdir -p app/src/main/java/com/venya2
+          mkdir -p app/src/main
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Venya2"
+          include ':app'
+          EOF
+
+          echo "plugins { id 'com.android.application' version '8.7.3' apply false }" > build.gradle
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.venya2'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.venya2'
+                  minSdk 23
+                  targetSdk 28
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+              <application
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
+                  android:label="Веня 2"
+                  android:usesCleartextTraffic="false">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/venya2/MainActivity.java <<'EOF'
+          package com.venya2;
+
+          import android.app.*;
+          import android.os.*;
+          import android.content.*;
+          import android.content.pm.PackageManager;
+          import android.speech.*;
+          import android.speech.tts.*;
+          import android.view.*;
+          import android.widget.*;
+          import org.json.*;
+          import java.net.*;
+          import java.io.*;
+
+          public class MainActivity extends Activity {
+              TextView chat;
+              EditText message, key;
+              TextToSpeech tts;
+              SpeechRecognizer speech;
+
+              void add(String s) {
+                  chat.append(s + "\n\n");
+              }
+
+              public void onCreate(Bundle b) {
+                  super.onCreate(b);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(1);
+                  root.setPadding(20,20,20,20);
+                  root.setBackgroundColor(0xff171923);
+
+                  TextView title = new TextView(this);
+                  title.setText("ВЕНЯ 2");
+                  title.setTextSize(28);
+                  title.setTextColor(0xffb89aff);
+                  root.addView(title);
+
+                  key = new EditText(this);
+                  key.setHint("Вставь API-ключ");
+                  key.setSingleLine(true);
+                  key.setInputType(129);
+                  key.setTextColor(-1);
+                  key.setHintTextColor(0xffaaaaaa);
+                  root.addView(key);
+
+                  Button save = new Button(this);
+                  save.setText("Сохранить ключ");
+                  root.addView(save);
+
+                  android.content.SharedPreferences prefs =
+                      getSharedPreferences("venya",0);
+                  key.setText(prefs.getString("key",""));
+
+                  save.setOnClickListener(v -> {
+                      prefs.edit().putString("key",
+                          key.getText().toString().trim()).apply();
+                      Toast.makeText(this,"Ключ сохранён",
+                          Toast.LENGTH_SHORT).show();
+                  });
+
+                  ScrollView scroll = new ScrollView(this);
+                  chat = new TextView(this);
+                  chat.setTextColor(-1);
+                  chat.setTextSize(16);
+                  chat.setPadding(5,15,5,15);
+                  chat.setText("Веня: Хозяин, я готов к работе.\n\n");
+                  scroll.addView(chat);
+                  root.addView(scroll,new LinearLayout.LayoutParams(
+                      -1,0,1));
+
+                  message = new EditText(this);
+                  message.setHint("Напиши Венe...");
+                  message.setTextColor(-1);
+                  message.setHintTextColor(0xffaaaaaa);
+                  root.addView(message);
+
+                  Button send = new Button(this);
+                  send.setText("ОТПРАВИТЬ");
+                  root.addView(send);
+
+                  Button mic = new Button(this);
+                  mic.setText("ГОЛОСОВОЙ ВВОД");
+                  root.addView(mic);
+
+                  tts = new TextToSpeech(this,
+                      status -> {
+                          if(status == TextToSpeech.SUCCESS)
+                              tts.setLanguage(
+                                  new java.util.Locale("ru","RU"));
+                      });
+
+                  send.setOnClickListener(v -> {
+                      String q = message.getText().toString().trim();
+                      if(!q.isEmpty()) {
+                          message.setText("");
+                          ask(q);
+                      }
+                  });
+
+                  mic.setOnClickListener(v -> listen());
+
+                  setContentView(root);
+              }
+
+              void listen() {
+                  if(checkSelfPermission("android.permission.RECORD_AUDIO")
+                      != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(
+                          new String[]{"android.permission.RECORD_AUDIO"},10);
+                      return;
+                  }
+                  if(!SpeechRecognizer.isRecognitionAvailable(this)) {
+                      add("Веня: Распознавание речи недоступно.");
+                      return;
+                  }
+                  if(speech != null) speech.destroy();
+
+                  speech = SpeechRecognizer.createSpeechRecognizer(this);
+                  speech.setRecognitionListener(
+                      new RecognitionListener() {
+                          public void onResults(Bundle b) {
+                              java.util.ArrayList<String> r =
+                                  b.getStringArrayList(
+                                      SpeechRecognizer.RESULTS_RECOGNITION);
+                              if(r != null && !r.isEmpty()) {
+                                  message.setText(r.get(0));
+                              }
+                          }
+                          public void onReadyForSpeech(Bundle b) {}
+                          public void onBeginningOfSpeech() {}
+                          public void onRmsChanged(float f) {}
+                          public void onBufferReceived(byte[] b) {}
+                          public void onEndOfSpeech() {}
+                          public void onError(int e) {
+                              add("Веня: Не удалось распознать речь.");
+                          }
+                          public void onPartialResults(Bundle b) {}
+                          public void onEvent(int a, Bundle b) {}
+                        });
+
+                  Intent i = new Intent(
+                      RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,
+                      "ru-RU");
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                      RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                  speech.startListening(i);
+              }
+
+              void ask(String q) {
+                  add("Хозяин: " + q);
+                  String apiKey = key.getText().toString().trim();
+
+                  if(apiKey.isEmpty()) {
+                      add("Веня: Сначала сохрани API-ключ.");
+                      return;
+                  }
+
+                  new Thread(() -> {
+                      try {
+                          URL url = new URL(
+                              "https://api.openai.com/v1/responses");
+                          HttpURLConnection c =
+                              (HttpURLConnection)url.openConnection();
+                          c.setRequestMethod("POST");
+                          c.setRequestProperty("Authorization",
+                              "Bearer " + apiKey);
+                          c.setRequestProperty("Content-Type",
+                              "application/json");
+                          c.setDoOutput(true);
+                          c.setConnectTimeout(20000);
+                          c.setReadTimeout(60000);
+
+                          JSONObject body = new JSONObject();
+                          body.put("model","gpt-4.1-mini");
+                          body.put("instructions",
+                              "Ты Веня, личный помощник. " +
+                              "Общайся на русском. " +
+                              "Будь дерзким, остроумным и " +
+                              "почтительным к хозяину.");
+                          body.put("input",q);
+
+                          try(OutputStream os = c.getOutputStream()) {
+                              os.write(body.toString().getBytes("UTF-8"));
+                          }
+
+                          int status = c.getResponseCode();
+                          InputStream stream = status < 400
+                              ? c.getInputStream()
+                              : c.getErrorStream();
+
+                          BufferedReader reader = new BufferedReader(
+                              new InputStreamReader(stream,"UTF-8"));
+                          StringBuilder result = new StringBuilder();
+                          String line;
+                          while((line = reader.readLine()) != null)
+                              result.append(line);
+                          reader.close();
+
+                          if(status < 200 || status >= 300)
+                              throw new Exception("HTTP " + status +
+                                  ": " + result);
+
+                          JSONObject json =
+                              new JSONObject(result.toString());
+                          String answer = json.optString("output_text",
+                              "Не удалось прочитать ответ.");
+
+                          runOnUiThread(() -> {
+                              add("Веня: " + answer);
+                              if(tts != null)
+                                  tts.speak(answer,
+                                      TextToSpeech.QUEUE_FLUSH,null,
+                                      "venya");
+                          });
+                          c.disconnect();
+
+                      } catch(Exception e) {
+                          runOnUiThread(() ->
+                              add("Ошибка: " + e.getMessage()));
+                      }
+                  }).start();
+              }
+
+              @Override
+              public void onDestroy() {
+                  if(tts != null) tts.shutdown();
+                  if(speech != null) speech.destroy();
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: |
+          gradle --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Venya2-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
